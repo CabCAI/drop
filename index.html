@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#070a0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="description" content="手机 IMU 实时运动状态识别与跌倒报警">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Drop Sensor · 跌倒监测</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">⤓</div>
+      <div class="brandtext">
+        <div class="t1">Drop Sensor</div>
+        <div class="t2" id="statusLine">正在加载模型…</div>
+      </div>
+    </div>
+    <span class="pill on"><i></i><span id="pillModelText">模型</span></span>
+  </header>
+
+  <main class="main" id="main">
+
+    <!-- ============ 主页面：实时监测 ============ -->
+    <section class="view active" id="view-monitor">
+      <div class="hero" id="stateBox" data-k="none">
+        <div class="hero-icon" id="stateIcon">⏸</div>
+        <div class="hero-name" id="stateName">未开始</div>
+        <div class="hero-sub" id="stateHint">点击“开始监测”</div>
+      </div>
+
+      <div class="bars" id="bars"></div>
+
+      <div class="actions">
+        <button class="btn primary big" id="monBtn">开始监测</button>
+      </div>
+
+      <div class="tags">
+        <span class="tag" id="tagModel">模型：—</span>
+        <span class="tag" id="tagRate">采样：—</span>
+      </div>
+
+      <p class="footnote">
+        每 160 ms 更新一次识别结果。识别到跌倒会全屏报警并倒计时；
+        请在设置页填写紧急联系人，以便超时后通知。
+      </p>
+    </section>
+
+    <!-- ============ 设置页 ============ -->
+    <section class="view" id="view-settings">
+
+      <div class="card">
+        <div class="cardtitle">紧急联系人</div>
+        <label class="frow">
+          <span>手机号</span>
+          <input id="phone" type="tel" inputmode="tel" placeholder="+8613800000000" autocomplete="tel">
+        </label>
+        <label class="frow col">
+          <span>报警短信内容（可用 {time}、{state}）</span>
+          <textarea id="smsText" rows="4" spellcheck="false"></textarea>
+        </label>
+        <button class="btn ghost small" id="resetText">恢复默认短信内容</button>
+        <p class="hint">
+          浏览器不能静默发短信。下面的“Webhook”留空时，超时会打开短信 App 并预填内容，需要点一下“发送”；
+          填了 Webhook 才会真正自动发送（见 README 的 Cloudflare Worker 示例）。
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">预警与灵敏度</div>
+        <div class="frow col">
+          <div class="frow-head"><span>预警时长（报警倒计时）</span><b id="durationVal">15 秒</b></div>
+          <input type="range" id="duration" min="5" max="60" value="15">
+        </div>
+        <div class="frow col">
+          <div class="frow-head"><span>跌倒报警敏感度</span><b id="sensitivityVal">中</b></div>
+          <input type="range" id="sensitivity" min="1" max="5" value="3">
+          <p class="hint" id="sensitivityHint"></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">自动短信（可选，需要自建服务）</div>
+        <label class="frow col">
+          <span>Webhook 地址</span>
+          <input id="webhook" type="url" inputmode="url" placeholder="https://你的worker.workers.dev/sms" autocomplete="off">
+        </label>
+        <button class="btn small" id="testWebhook">测试 Webhook</button>
+        <p class="hint">
+          Webhook 收到 JSON：{to, message, state, event, test, time}。
+          收到后会返回 HTTP 200。仓库里 <code>serverless/worker.js</code> 是把 Webhook 转成 Twilio 短信的示例，
+          部署在 Cloudflare Workers 上即可（免费额度足够个人使用）。
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">其他</div>
+        <label class="frow switchrow">
+          <span>监测时保持屏幕常亮</span>
+          <input type="checkbox" id="keepAwake" checked>
+        </label>
+        <button class="btn wide" id="testAlarm" style="margin-top:10px">测试报警（走一遍倒计时）</button>
+        <p class="hint">测试会按当前设置倒计时，超时后会按同样的方式通知紧急联系人。</p>
+      </div>
+
+      <div class="card">
+        <div class="cardtitle">模型信息</div>
+        <div class="mi" id="modelInfo"></div>
+        <p class="hint">
+          模型由你导出的 330 条录制离线训练后内置；准确率是留出测试集上的窗口级准确率。
+        </p>
+      </div>
+    </section>
+
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button class="tab active" data-tab="monitor"><span class="ti">◎</span><span>监测</span></button>
+    <button class="tab" data-tab="settings"><span class="ti">⚙</span><span>设置</span></button>
+  </nav>
+</div>
+
+<!-- 报警 -->
+<div class="overlay" id="overlay">
+  <div class="alarm-inner">
+    <div class="alarm-icon">🚨</div>
+    <div class="alarm-title" id="alarmTitle">检测到跌倒</div>
+    <div class="alarm-sub" id="alarmSub">如确认无事请立即取消；倒计时结束后将通知紧急联系人</div>
+    <div class="alarm-count" id="alarmCount">15</div>
+    <div class="alarm-status" id="alarmStatus"></div>
+    <button class="btn primary big" id="btnImOk">我没事，取消报警</button>
+    <button class="btn danger big" id="btnReopenSms" style="display:none">打开短信 App</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="js/features.js"></script>
+<script src="js/rf.js"></script>
+<script src="js/model.js"></script>
+<script src="js/sensor.js"></script>
+<script src="js/sms.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/alarm.js"></script>
+<script src="js/monitor.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
